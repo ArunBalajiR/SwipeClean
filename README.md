@@ -77,6 +77,17 @@ The signed APK is output to `app/build/outputs/apk/release/app-release.apk`.
 
 ---
 
+## Built Between Sets (Credits)
+
+> **Fun fact:** This entire app was built from a single one-shot prompt from my phone *while working out at the gym*—no laptop in sight, just resting between sets.
+
+Made possible by:
+- **Antigravity CLI** — wrote, built, tested, and packaged the entire app from one prompt.
+- **Orca** — kept the mobile terminal session running right from my phone.
+- **Tailscale** — bridged my Pixel 7 to my Mac over a private tailnet so I could prompt, debug, and beam the APK straight to my phone mid-workout.
+
+---
+
 ## License
 
 MIT — built for personal sanity. Do whatever you want with it.
