@@ -122,7 +122,7 @@ fun SwipeDeckScreen(
         scope.launch {
             offsetX.animateTo(
                 targetValue = targetX,
-                animationSpec = tween(durationMillis = 170, easing = FastOutLinearInEasing)
+                animationSpec = tween(durationMillis = 160, easing = FastOutLinearInEasing)
             )
             if (keep) onSwipeRightKeep() else onSwipeLeftTrash()
         }
@@ -196,7 +196,8 @@ fun SwipeDeckScreen(
         ) {
             val density = LocalDensity.current
             val widthPx = with(density) { maxWidth.toPx() }.coerceAtLeast(1f)
-            val swipeThresholdPx = minOf(widthPx * 0.28f, 260f)
+            val thresholdDpPx = with(density) { 72.dp.toPx() }
+            val swipeThresholdPx = minOf(widthPx * 0.22f, thresholdDpPx)
 
             if (queue.isEmpty()) {
                 EmptyDeckState(
@@ -207,106 +208,129 @@ fun SwipeDeckScreen(
                     onBack = onBack
                 )
             } else {
-                val visibleCards = queue.take(2).reversed()
-                visibleCards.forEach { item ->
-                    val isTop = item.id == topItem?.id
-                    key(item.id) {
-                        if (isTop) {
-                            val dragFraction = (offsetX.value / swipeThresholdPx).coerceIn(-1f, 1f)
-                            SwipeableMediaCard(
-                                item = item,
-                                isActive = true,
-                                isMuted = uiState.isMuted,
-                                onToggleMute = onToggleMute,
-                                dragFraction = dragFraction,
-                                modifier = Modifier
-                                    .fillMaxSize()
-                                    .graphicsLayer {
-                                        translationX = offsetX.value
-                                        translationY = offsetY.value * 0.35f
-                                        rotationZ = (offsetX.value / widthPx) * 14f
+                // Keep gesture detector on a stationary container outside graphicsLayer
+                // so card translation/rotation never distorts pointer coordinates or velocity.
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .pointerInput(topItem?.id, swipeThresholdPx, widthPx) {
+                            val velocityTracker = VelocityTracker()
+                            var dragX = 0f
+                            var dragY = 0f
+                            detectDragGestures(
+                                onDragStart = {
+                                    if (isAnimatingOut) return@detectDragGestures
+                                    velocityTracker.resetTracking()
+                                    dragX = offsetX.value
+                                    dragY = offsetY.value
+                                    scope.launch {
+                                        offsetX.stop()
+                                        offsetY.stop()
                                     }
-                                    .pointerInput(item.id) {
-                                        val velocityTracker = VelocityTracker()
-                                        detectDragGestures(
-                                            onDragStart = {
-                                                velocityTracker.resetTracking()
-                                            },
-                                            onDrag = { change, dragAmount ->
-                                                if (isAnimatingOut) return@detectDragGestures
-                                                change.consume()
-                                                velocityTracker.addPosition(
-                                                    change.uptimeMillis,
-                                                    change.position
-                                                )
-                                                scope.launch {
-                                                    offsetX.snapTo(offsetX.value + dragAmount.x)
-                                                    offsetY.snapTo(offsetY.value + dragAmount.y)
-                                                }
-                                            },
-                                            onDragEnd = {
-                                                if (isAnimatingOut) return@detectDragGestures
-                                                val velocityX = velocityTracker.calculateVelocity().x
-                                                val shouldKeep = offsetX.value > swipeThresholdPx || velocityX > 900f
-                                                val shouldTrash = offsetX.value < -swipeThresholdPx || velocityX < -900f
+                                },
+                                onDrag = { change, dragAmount ->
+                                    if (isAnimatingOut) return@detectDragGestures
+                                    change.consume()
+                                    velocityTracker.addPosition(
+                                        change.uptimeMillis,
+                                        change.position
+                                    )
+                                    dragX += dragAmount.x
+                                    dragY += dragAmount.y
+                                    val snapX = dragX
+                                    val snapY = dragY
+                                    scope.launch {
+                                        offsetX.snapTo(snapX)
+                                        offsetY.snapTo(snapY)
+                                    }
+                                },
+                                onDragEnd = {
+                                    if (isAnimatingOut) return@detectDragGestures
+                                    val velocityX = velocityTracker.calculateVelocity().x
+                                    val minFlickDistancePx = with(density) { 18.dp.toPx() }
+                                    val shouldKeep = dragX >= swipeThresholdPx ||
+                                        (velocityX > 450f && dragX > minFlickDistancePx)
+                                    val shouldTrash = dragX <= -swipeThresholdPx ||
+                                        (velocityX < -450f && dragX < -minFlickDistancePx)
 
-                                                when {
-                                                    shouldKeep -> triggerFlyOut(keep = true, containerWidthPx = widthPx)
-                                                    shouldTrash -> triggerFlyOut(keep = false, containerWidthPx = widthPx)
-                                                    else -> {
-                                                        scope.launch {
-                                                            launch {
-                                                                offsetX.animateTo(
-                                                                    0f,
-                                                                    spring(
-                                                                        dampingRatio = Spring.DampingRatioMediumBouncy,
-                                                                        stiffness = Spring.StiffnessMedium
-                                                                    )
-                                                                )
-                                                            }
-                                                            launch {
-                                                                offsetY.animateTo(
-                                                                    0f,
-                                                                    spring(
-                                                                        dampingRatio = Spring.DampingRatioMediumBouncy,
-                                                                        stiffness = Spring.StiffnessMedium
-                                                                    )
-                                                                )
-                                                            }
-                                                        }
-                                                    }
+                                    when {
+                                        shouldKeep -> triggerFlyOut(keep = true, containerWidthPx = widthPx)
+                                        shouldTrash -> triggerFlyOut(keep = false, containerWidthPx = widthPx)
+                                        else -> {
+                                            scope.launch {
+                                                launch {
+                                                    offsetX.animateTo(
+                                                        0f,
+                                                        spring(
+                                                            dampingRatio = Spring.DampingRatioMediumBouncy,
+                                                            stiffness = Spring.StiffnessMedium
+                                                        )
+                                                    )
                                                 }
-                                            },
-                                            onDragCancel = {
-                                                if (!isAnimatingOut) {
-                                                    scope.launch {
-                                                        launch { offsetX.animateTo(0f) }
-                                                        launch { offsetY.animateTo(0f) }
-                                                    }
+                                                launch {
+                                                    offsetY.animateTo(
+                                                        0f,
+                                                        spring(
+                                                            dampingRatio = Spring.DampingRatioMediumBouncy,
+                                                            stiffness = Spring.StiffnessMedium
+                                                        )
+                                                    )
                                                 }
                                             }
-                                        )
+                                        }
                                     }
-                            )
-                        } else {
-                            // Underlying card scales smoothly into focus as top card is dragged
-                            val reveal = abs(offsetX.value / swipeThresholdPx).coerceIn(0f, 1f)
-                            val scale = 0.94f + (0.06f * reveal)
-                            val alpha = 0.65f + (0.35f * reveal)
-                            SwipeableMediaCard(
-                                item = item,
-                                isActive = false,
-                                isMuted = true,
-                                onToggleMute = {},
-                                dragFraction = 0f,
-                                modifier = Modifier
-                                    .fillMaxSize()
-                                    .graphicsLayer {
-                                        scaleX = scale
-                                        scaleY = scale
-                                        this.alpha = alpha
+                                },
+                                onDragCancel = {
+                                    if (!isAnimatingOut) {
+                                        scope.launch {
+                                            launch { offsetX.animateTo(0f) }
+                                            launch { offsetY.animateTo(0f) }
+                                        }
                                     }
+                                }
                             )
+                        }
+                ) {
+                    val visibleCards = queue.take(2).reversed()
+                    visibleCards.forEach { item ->
+                        val isTop = item.id == topItem?.id
+                        key(item.id) {
+                            if (isTop) {
+                                val dragFraction = (offsetX.value / swipeThresholdPx).coerceIn(-1f, 1f)
+                                SwipeableMediaCard(
+                                    item = item,
+                                    isActive = true,
+                                    isMuted = uiState.isMuted,
+                                    onToggleMute = onToggleMute,
+                                    dragFraction = dragFraction,
+                                    modifier = Modifier
+                                        .fillMaxSize()
+                                        .graphicsLayer {
+                                            translationX = offsetX.value
+                                            translationY = offsetY.value * 0.35f
+                                            rotationZ = (offsetX.value / widthPx) * 14f
+                                        }
+                                )
+                            } else {
+                                // Underlying card scales smoothly into focus as top card is dragged
+                                val reveal = abs(offsetX.value / swipeThresholdPx).coerceIn(0f, 1f)
+                                val scale = 0.94f + (0.06f * reveal)
+                                val alpha = 0.65f + (0.35f * reveal)
+                                SwipeableMediaCard(
+                                    item = item,
+                                    isActive = false,
+                                    isMuted = true,
+                                    onToggleMute = {},
+                                    dragFraction = 0f,
+                                    modifier = Modifier
+                                        .fillMaxSize()
+                                        .graphicsLayer {
+                                            scaleX = scale
+                                            scaleY = scale
+                                            this.alpha = alpha
+                                        }
+                                )
+                            }
                         }
                     }
                 }
